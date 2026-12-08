@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아쿠아 레비아탄 — 심해 탈출</title>
+<style>
+  :root{--bg:#060a0e;--panel:#0f1a22;--ink:#cfe3ef;--dim:#6b8294;--line:#1b2a36;
+        --o2:#4fc3f7;--power:#ffd54f;--sanity:#ba9cf0;--hp:#ef7d7d;--good:#81c784;--bad:#ef5350;}
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(130% 90% at 50% -15%,#0c1822 0%,var(--bg) 72%);
+       color:var(--ink);font-family:"Noto Sans KR",system-ui,sans-serif;line-height:1.65}
+  #app{max-width:760px;margin:0 auto;padding:22px 16px 60px}
+  h1{font-size:19px;letter-spacing:.06em;margin:.2em 0}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:12px}
+  .bars{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:7px;margin:12px 0}
+  .bar{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+  .bar b{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);font-weight:600}
+  .meter{height:6px;border-radius:4px;background:#0004;margin-top:5px;overflow:hidden}
+  .meter i{display:block;height:100%;transition:width .35s}
+  .low i{animation:pulse 1s infinite}@keyframes pulse{50%{opacity:.35}}
+  .flood{height:4px;border-radius:3px;background:#0004;margin:6px 0 2px;overflow:hidden}
+  .flood i{display:block;height:100%;background:linear-gradient(90deg,#1c6f9e,#4fc3f7)}
+  .inv{font-size:12px;color:var(--dim);margin:2px 0 4px}
+  .inv span{border:1px solid var(--line);border-radius:5px;padding:1px 7px;margin-right:5px;white-space:nowrap}
+  .scene{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+         padding:18px;margin:12px 0;min-height:96px;white-space:pre-wrap}
+  .place{color:var(--o2);font-size:12px;letter-spacing:.1em;margin-bottom:6px}
+  .choices{display:grid;gap:9px}
+  button.ch{all:unset;cursor:pointer;background:#14222d;border:1px solid var(--line);
+            border-radius:10px;padding:11px 14px;transition:.15s}
+  button.ch:hover{border-color:var(--o2);background:#192a38}
+  button.ch:disabled{opacity:.34;cursor:not-allowed}
+  .ch .hint{display:block;color:var(--dim);font-size:12px;margin-top:3px}
+  .ch.go{border-color:#26566e}
+  .ch.act{background:#101b24}
+  .ch.escape{border-color:#3f7d4e;background:#122017}
+  .ch.dark{border-color:#3a2d4d;background:#17122099}
+  .log{margin-top:16px;font-size:12.5px;color:var(--dim)}
+  .log div{padding:3px 0;border-top:1px dashed var(--line)}
+  .toolbar{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+  .toolbar button{all:unset;cursor:pointer;color:var(--dim);font-size:12px;
+                  border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+  .toolbar button:hover{color:var(--ink)}
+  .end{padding:24px 6px}.end h2{color:var(--bad)}.end.win h2{color:var(--good)}
+  .end .tag{font-size:12px;color:var(--dim)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+/* 아쿠아 레비아탄 — 심해 탈출.  배경/엔딩 설계는 사용자 원안(d.txt) 기반의 독창 세계관.
+   탐험형: 가라앉는 기지를 돌아다니며 쌓은 선택·소지품·정보가 8종 엔딩을 가른다. */
+
+// ── 상태 커맨드 엔진 ───────────────────────────────────────
+const BARS=['o2','power','sanity','hp'];              // 산소/배터리/멘탈/체력
+const CLAMP100=[...BARS,'lanternPct'];
+function apply(s,cmds){
+  for(const c of cmds||[]){
+    const cur=s[c.t]||0;
+    let n=c.a==='SET'?c.v:c.a==='SUB'?cur-c.v:cur+c.v;
+    n=CLAMP100.includes(c.t)?Math.max(0,Math.min(100,n)):Math.max(0,n);
+    s[c.t]=n;
+  } return s;
+}
+const C=(t,a,v)=>({t,a,v});
+const WADE=[C('o2','SUB',2),C('flood','PLUS',6)];      // 물을 헤치고 이동하는 대가
+
+const START={ o2:72, power:100, sanity:85, hp:90, flood:10,
+  spanner:1, lantern:1, lanternPct:35, oxcan:1, idcard:1, idlevel:2 };
+
+// ── 엔딩 (사용자 원안 8종 + 멘탈 붕괴 실패) ───────────────────
+const ENDINGS={
+  e1:{win:1,title:'수면 위로',
+      text:'찌부러진 기지를 뒤로하고 당신은 수면으로 떠오른다. 해양 경찰 구형 선박의 서치라이트가 당신을 붙든다.\n지상의 공기는 차갑지만, 달콤하다.'},
+  e2:{win:1,title:'기업의 내부 고발자',
+      text:'블랙박스 데이터 칩이 당신의 품에 있다. 네오-오션이 기지를 수몰시키고 노동자를 버린 공작이, 이제 세상 앞에 선다.\n막대한 보상금과 청문회 증인석이 당신을 기다린다.'},
+  e3:{win:1,title:'심해 밀수업자',
+      text:'가방 가득한 심해 희토류와 보석 샘플. 구조된 뒤 당신은 그것들을 암시장에 푼다.\n일확천금. 하청 정비공의 인생이, 단 한 번의 침몰로 역전된다.'},
+  e4:{win:0,title:'압착',
+      text:'헬멧 틈새로 바닷물이 스며든다. 4,000m의 수압이 한순간에 당신의 몸을 평평하게 짓누른다.\n심해는 비명조차 삼킨다.'},
+  e5:{win:0,title:'바다의 제물',
+      text:'당신은 밸브를 끝까지 연다. 어둠 속에서 거대한 그림자가 당신을 감싼다.\n먹히는 순간, 공포가 아닌 이상한 안식과 신성함이 정신을 가득 채운다. 그리고 소멸.'},
+  e6:{win:0,title:'사이버네틱 해저 유령',
+      text:'산소가 더 이상 필요 없다. 몸의 9할이 금속으로 대체된 당신은, 붕괴된 기지 속에 홀로 남는다.\n영원히, 고치고 또 고치며.'},
+  e7:{win:0,title:'표류하는 금속 껍데기',
+      text:'미완성 잠수정은 수면까지는 떠올랐다. 그러나 동력도 통신도 죽었다.\n대양 한가운데, 금속 껍데기 안에서 당신은 구조를 기다리다 굶는다.'},
+  e8:{win:1,title:'격벽의 파수꾼',
+      text:'당신이 안쪽에서 수동 레버를 당기자, 동료들의 탈출 포트가 상층으로 분사된다.\n물이 차오르는 격벽 안, 당신은 마지막 담배에 불을 붙인다. 누군가는 살았다.'},
+  despair:{win:0,title:'심해가 삼킨 정신',
+      text:'사이렌도, 물소리도, 당신의 이름도 더는 의미가 없다. 어둠 속에서 당신은 웃기 시작한다.\n기지는 그렇게 또 하나의 유령을 얻는다.'},
+};
+
+// ── 장면 그래프 (text는 문자열 또는 S=>문자열) ───────────────
+const SCENES={
+
+talent:{place:'승강 캡슐 · 해저로 내려가는 중',
+ text:`또 한 번의 교대 근무. 승강 캡슐이 당신을 해저 4,000m, 민간 광산 기지 아쿠아 레비아탄으로 끌어내린다. 창밖은 점점 짙은 어둠.\n하청 정비 기술자. 그게 지금의 직함이다. 하지만 당신이 늘 이 일을 했던 건 아니다.\n\n정비공이 되기 전, 당신은 무엇을 하며 살았는가?`,
+ choices:[
+  {label:'조선소에서 배를 만들던 용접공이었다', hint:'기계 수리에 강함 · 부품 +2',
+   say:'강철을 다루던 손은 아직 어떤 고철도 되살려 낸다.',
+   fx:[C('parts','PLUS',2)], set:{talent:'기계공',t_eng:1}, go:'prologue'},
+  {label:'뒷골목에서 거래를 붙이던 중개상이었다', hint:'설득·거짓말에 강함 · 멘탈 +15',
+   say:'총보다 혀가 빠르다는 걸, 당신은 몸으로 배웠다.',
+   fx:[C('sanity','PLUS',15)], set:{talent:'해결사',t_talk:1}, go:'prologue'},
+  {label:'군에서 심해 구조를 하던 잠수부였다', hint:'체력·잠수에 강함 · 체력 +10 · 산소캔 +1',
+   say:'남들이 질식할 깊이에서 당신은 숨 쉬는 법을 안다.',
+   fx:[C('hp','PLUS',10),C('oxcan','PLUS',1)], set:{talent:'잠수부',t_dive:1}, go:'prologue'},
+  {label:'서버 사이를 헤집던 데이터 분석가였다', hint:'해킹·냉철함에 강함 · ID 3등급 · 멘탈 +5',
+   say:'공포는 데이터일 뿐. 당신의 머리는 멈추지 않는다.',
+   fx:[C('sanity','PLUS',5),C('idlevel','SET',3)], set:{talent:'분석가',t_hack:1}, go:'prologue'} ]},
+
+prologue:{place:'프롤로그 · 침몰',
+ text:`교대 사흘째. 당신은 4구역 하수 처리 시설에서 막힌 드레인 밸브를 손보고 있었다.\n\n그때 기지 전체가 한 번 크게 흔들렸다. 최심부 채굴조가 해구 바닥에서 "무언가"를 건드렸다 — 거대한 그림자, 혹은 건드려선 안 될 오래된 것. 하층부가 수압에 압착되어 찌그러졌다.\n\n본사의 결정은 빨랐다. 입막음과 손실 절감. 기지 전체를 수몰시키는 비상 밸브가 열렸다. 사이렌이 울리고 비상 격벽이 떨어졌다. 관리자들은 전용 포트로 이미 떠난 뒤였다.\n\n그리고 머리 위에서, 드레인 파이프가 무너져 내렸다.`,
+ choices:[{label:'…정신을 잃었다.', say:'눈앞이 검게 닫힌다.', go:'intro'}]},
+
+intro:{place:'4구역 · 하수 처리 시설 보일러실',
+ text:`차오르는 물의 감촉에 눈을 뜬다. 발목을 짓누르는 무게 — 무너진 드레인 파이프가 당신을 깔고 있다.\n허리까지 물이 찼다. 남은 건 사이렌의 잔향과, 당신뿐.`,
+ choices:[
+  {label:'스패너를 지렛대 삼아 파이프를 들어올린다', need:{spanner:1}, hint:'공구 사용',
+   say:'쇠가 비명을 지르고, 다리가 빠진다. 멍이 들었지만 움직일 수 있다.', fx:[C('hp','SUB',5)], go:'hub'},
+  {label:'맨몸으로 밀어낸다', say:'온 힘을 쥐어짠다. 갈비뼈가 울리지만 기어이 빠져나왔다.',
+   fx:[C('hp','SUB',16),C('sanity','SUB',4)], go:'hub'} ]},
+
+// ── 중앙 교차로 (허브 · 돌아오는 장소) ──────────────────────
+hub:{place:'4구역 · 중앙 교차로',
+ text:S=>`사방으로 갈라지는 복도. 비상등이 붉게 깜빡이고, 물은 ${S.flood>=75?'가슴팍까지':S.flood>=45?'허리까지':'무릎까지'} 차올랐다.\n어디로든 가려면 물을 헤치고 움직여야 한다. 시간이, 그리고 숨이 줄어든다.`,
+ choices:[
+  {label:'정비 격납고로 간다', cls:'go', say:'물을 헤치고 격납고로.', fx:WADE, go:'loc_dock'},
+  {label:'상층 탈출 포트 구역으로 간다', need:{idcard:1}, cls:'go', say:'계단을 올라 상층으로.', fx:WADE, go:'loc_port'},
+  {label:'외벽 에어록으로 간다', cls:'go', say:'외벽 쪽 통로로.', fx:WADE, go:'loc_lock'},
+  {label:'중앙 제어실로 내려간다', need:{idlevel:2}, cls:'go', say:'어두운 계단을 더 깊이.', fx:WADE, go:'loc_core'},
+  {label:'침수된 생물 배양 구역으로 간다', cls:'go', say:'비릿한 냄새가 나는 쪽으로.', fx:WADE, go:'p1_breach'},
+  {label:'소문 속 암시장 7호로 간다', cls:'go', say:'생존자들이 모인 드라이독 쪽으로.', fx:WADE, go:'loc_market'},
+  {label:'비상 격벽 너머에서 누군가 문을 두드린다', show:S=>!S.ev_trapped, cls:'act',
+   say:'다급한 손짓. 아직 살아 있는 사람이 있다.', set:{ev_trapped:1}, go:'ev_trapped'},
+  {label:'물 위를 떠다니는 무언가를 살핀다', show:S=>!S.h_body, cls:'act',
+   say:'작업복 차림의 동료가 엎드린 채 떠 있다. 더는 숨 쉬지 않는다. 허리춤에서 비상용 산소 캔 하나를 조용히 수습했다. 미안하다고, 속으로만 말했다.',
+   set:{h_body:1}, fx:[C('oxcan','PLUS',1),C('sanity','SUB',8)], go:'hub'},
+  {label:'비상등에 비친 벽의 낙서를 읽는다', show:S=>!S.h_wall, cls:'act',
+   say:'누군가 피 섞인 손으로 적었다. "관리자는 우리를 셈에서 지웠다." 그 아래, 더 작게 — "그래도 너는 올라가라."',
+   set:{h_wall:1}, fx:[C('sanity','SUB',4)], go:'hub'},
+  {label:'벽 틈의 어두운 정비 통로로 들어간다', show:S=>S.lantern>0&&S.lanternPct>0, cls:'dark',
+   hint:'랜턴 필요', say:'랜턴을 켜고 좁은 통로로.', fx:[C('lanternPct','SUB',10),...WADE], go:'hidden_shaft'} ]},
+
+// ── 정비 격납고 : 잠수정 노틸러스호 (머무르며 작업) ─────────
+loc_dock:{place:'정비 격납고 · 노틸러스호',
+ text:S=>`중형 잠수정 노틸러스호가 거치대에 걸려 있다. 선체는 멀쩡하지만 추진부가 뜯겨 나갔다.\n수리 진행도 ${Math.min(S.r_fix||0,3)} / 3  ·  배터리 ${S.batteryOk?'정상':'불량'}  ·  보유 부품 ${S.parts||0}`,
+ choices:[
+  {label:'잔해를 뒤져 부품을 모은다', say:'공구함과 깨진 패널을 턴다. 쓸 만한 걸 건졌다.',
+   fx:[C('parts','PLUS',2),C('o2','SUB',3)], go:'loc_dock'},
+  {label:'【기계공】 눈 감고도 추진부를 재조립한다', show:S=>S.t_eng, hint:'재능 · 부품 불필요',
+   say:'손이 먼저 움직인다. 추진부가 통째로 살아난다.', fx:[C('r_fix','PLUS',2),C('o2','SUB',3)], go:'loc_dock'},
+  {label:'추진부를 수리한다', need:{parts:1}, say:'익숙한 작업. 손이 기억한다.',
+   fx:[C('parts','SUB',1),C('r_fix','PLUS',1),C('o2','SUB',3)], go:'loc_dock'},
+  {label:'배터리 모듈을 정규 수리한다', need:{parts:1}, say:'접점을 갈자 충전이 돈다.',
+   fx:[C('parts','SUB',1),C('batteryOk','SET',1),C('r_fix','PLUS',1),C('o2','SUB',3)], go:'loc_dock'},
+  {label:'랜턴을 분해해 배터리를 임시 결선한다', show:S=>S.lantern>0&&!S.batteryOk, need:{lantern:1},
+   hint:'랜턴 희생', say:'랜턴 셀을 옮긴다. 불은 잃었지만 시동은 걸린다.',
+   fx:[C('lantern','SET',0),C('batteryOk','SET',1),C('r_fix','PLUS',1)], go:'loc_dock'},
+  {label:'막힌 배관을 뚫는다', show:S=>!S.squidDone, say:'천장 배관 쪽에서 무언가 꿈틀거린다…', set:{squidDone:1}, go:'p1_squid'},
+  {label:'격벽이 터지며 격납고로 급류가 들이친다', show:S=>!S.ev_surge, cls:'act',
+   say:'차오르는 물살에 수리 부품과 장비가 휩쓸린다.', set:{ev_surge:1}, go:'ev_surge'},
+  {label:'구석의 공구 벨트를 살핀다', show:S=>!S.d_belt, cls:'act',
+   say:'먼저 간 정비공의 공구 벨트. 아직 온기가 남은 것 같은 건 착각이겠지. 쓸 만한 부품이 꽂혀 있다.',
+   set:{d_belt:1}, fx:[C('parts','PLUS',2),C('sanity','SUB',3)], go:'loc_dock'},
+  {label:'조종석의 비행 기록을 재생한다', show:S=>!S.d_log, cls:'act',
+   say:'직전 조종사의 마지막 음성. "…추진부만 살리면 떠오를 수 있어. 다들, 미안." 잡음 끝에 침묵.',
+   set:{d_log:1}, fx:[C('sanity','SUB',5)], go:'loc_dock'},
+  {label:'▶ 노틸러스호를 사출한다', need:{r_fix:3}, cls:'escape', hint:'수리 완료 필요',
+   say:'해치를 닫고 발사 레버를 당긴다.', go:'r1_launch'},
+  {label:'중앙 교차로로 돌아간다', cls:'go', fx:WADE, go:'hub'} ]},
+
+p1_squid:{place:'격납고 · 터진 배관',
+ text:`천장 배관이 거대한 촉수에 감겨 터진다. 대왕오징어의 다리 하나가 기지보다 길다. 촉수는 진동과 소리를 따라 더듬는다.`,
+ choices:[
+  {label:'소리 없이 다른 배관으로 우회해 돌아온다', say:'숨을 죽이고 기어간다. 촉수가 빈 곳을 더듬는다.',
+   fx:[C('o2','SUB',6),C('sanity','SUB',6)], go:'loc_dock'},
+  {label:'스패너로 흡반을 내리친다', need:{spanner:1}, hint:'소음 유발', outcomes:[
+     {p:.55,say:'급소를 맞은 촉수가 움찔 물러난다. 쓸 만한 부품도 떨어뜨렸다.', fx:[C('hp','SUB',8),C('parts','PLUS',1)], go:'loc_dock'},
+     {p:.45,say:'소음이 그것을 깨웠다. 촉수가 당신을 후려친다.', fx:[C('hp','SUB',22),C('sanity','SUB',8)], go:'loc_dock'}]},
+  {label:'랜턴을 끄고 촉수가 물러날 때까지 버틴다', show:S=>S.lantern>0,
+   say:'불을 끄자 진동 말고는 단서가 없어진다. 오래 걸렸지만 물러났다.', fx:[C('sanity','SUB',12),C('o2','SUB',6)], go:'loc_dock'} ]},
+
+r1_launch:{place:'노틸러스호 · 사출',
+ text:S=>`해치가 닫힌다. ${S.batteryOk?'계기판이 전부 녹색이다.':'배터리 경고등이 붉게 명멸한다.'}\n이제, 떠오를 시간.`,
+ choices:[{label:'레버를 당긴다', say:'굉음과 함께 노틸러스호가 해구를 박찬다.', go:'END_SUB'}]},
+
+// ── 상층 탈출 포트 구역 ────────────────────────────────────
+loc_port:{place:'상층 · 중앙 탈출 포트',
+ text:S=>`마지막 탈출 포트 세 기. 무장한 PMC 보안대와 생존자 무리가 총구를 겨눈 채 대치 중이다.\n${S.r_power?'리더가 당신에게 포트 한 자리를 비워 두었다.':'리더가 당신을 훑는다. "자리 하나에 목숨 하나. 뭘 줄 수 있지?"'}`,
+ choices:[
+  {label:'【해결사】 세 치 혀로 자리를 받아낸다', show:S=>S.t_talk&&!S.r_power, hint:'재능 · 고확률', outcomes:[
+     {p:.85,say:'당신의 말이 사내의 경계를 녹인다. "…말 되네." 자리 하나가 비었다.', fx:[C('r_power','SET',1)], go:'loc_port'},
+     {p:.15,say:'사내가 코웃음친다. 분위기만 험해졌다.', fx:[C('sanity','SUB',8)], go:'loc_port'}]},
+  {label:'희토류 샘플로 자리를 산다', show:S=>!S.r_power, need:{rareore:1}, say:'푸른 샘플을 내밀자 사내의 눈이 번뜩인다. "…타."',
+   fx:[C('rareore','SUB',1),C('r_power','SET',1)], go:'loc_port'},
+  {label:'두 세력을 이간질한다', show:S=>!S.r_power, outcomes:[
+     {p:.55,say:'"저쪽이 먼저 쐈다"는 거짓말에 총구가 서로를 향한다. 그 틈에 자리를 차지했다.', fx:[C('sanity','SUB',8),C('r_power','SET',1)], go:'loc_port'},
+     {p:.45,say:'거짓말이 들통났다. 개머리판이 날아든다.', fx:[C('hp','SUB',20),C('sanity','SUB',10)], go:'loc_port'}]},
+  {label:'당신이 구한 생존자가 포트 쪽에서 손짓한다', show:S=>S.ally&&!S.r_power, cls:'act',
+   say:'"이 사람은 태워 줘. 내 목숨 빚이야." 그가 보증을 섰다. 자리 하나가 생겼다.', set:{r_power:1}, go:'loc_port'},
+  {label:'관리자들이 버리고 간 자리를 뒤진다', show:S=>!S.p_desk, cls:'act',
+   say:'서둘러 떠난 흔적. 찢긴 서류 조각 — "손실 보고서: 4구역 인원 전원 상각". 당신 같은 사람들이, 숫자였다. 떨어진 값나가는 물건을 챙겼다.',
+   set:{p_desk:1}, fx:[C('rareore','PLUS',1),C('sanity','SUB',6)], go:'loc_port'},
+  {label:'닫힌 포트 문의 손톱자국을 본다', show:S=>!S.p_scratch, cls:'act',
+   say:'문짝에 수십 개의 손톱자국. 타지 못한 이들이 긁어 댄 자리다. 당신은 잠시 눈을 감는다.',
+   set:{p_scratch:1}, fx:[C('sanity','SUB',7)], go:'loc_port'},
+  {label:'▶ 탈출 포트에 오른다', need:{r_power:1}, cls:'escape', hint:'자리 확보 필요', go:'r2_board'},
+  {label:'중앙 교차로로 돌아간다', cls:'go', fx:WADE, go:'hub'} ]},
+
+r2_board:{place:'탈출 포트 · 발사 직전',
+ text:`포트에 몸을 밀어넣는다. 그런데 나머지 두 기는 안쪽 수동 레버를 당겨야 함께 발사된다.\n밖에는 아직 사람들이 있다. 아이를 안은 작업자도.`,
+ choices:[
+  {label:'내 포트만 발사하고 떠난다', say:'레버를 무시하고 사출 버튼을 누른다. 뒤는 보지 않는다.', fx:[C('sanity','SUB',14)], go:'END_POD'},
+  {label:'남아서 수동 레버로 모두를 올려보낸다', say:'당신은 내리고, 레버를 당긴다. 세 기가 함께 솟구친다.', go:'END_R8'} ]},
+
+// ── 외벽 에어록 (나서면 돌이킬 수 없는 도보 탈출) ───────────
+loc_lock:{place:'외벽 에어록',
+ text:`중심해용 잠수복 한 벌. 이걸 입고 기지 밖 협곡을 걸어 인근 보조 기지까지 가야 한다. 한번 나서면 돌아올 수 없다.`,
+ choices:[
+  {label:'잠수복을 점검하고 심해로 나선다', cls:'escape', say:'밸브를 잠그고, 에어록이 열린다. 심해가 당신을 삼킨다.',
+   fx:[C('o2','SUB',10)], go:'r3_canyon'},
+  {label:'에어록 옆, 부상당한 잠수부가 벽에 기대 있다', show:S=>!S.ev_diver, cls:'act',
+   say:'그의 잠수복은 찢겼고, 산소는 거의 남지 않았다.', set:{ev_diver:1}, go:'ev_diver'},
+  {label:'외벽 관측창으로 하층부를 내려다본다', show:S=>!S.l_crush, cls:'act',
+   say:'압착된 최심부. 철골이 종잇장처럼 구겨졌고, 그 틈으로 거대한 무언가가 지나간 자국이 패여 있다. 인간이 건드릴 것이 아니었다.',
+   set:{l_crush:1}, fx:[C('sanity','SUB',9)], go:'loc_lock'},
+  {label:'먼저 나선 작업자의 신호를 확인한다', show:S=>!S.l_signal, cls:'act',
+   say:'외벽 저편, 깜빡이던 구조 신호 하나가 당신이 보는 앞에서 꺼진다. 누군가 먼저 나섰고, 닿지 못했다.',
+   set:{l_signal:1}, fx:[C('sanity','SUB',5)], go:'loc_lock'},
+  {label:'아직은 아니다. 돌아간다', cls:'go', fx:WADE, go:'hub'} ]},
+
+r3_canyon:{place:'심해 협곡',
+ text:`발밑으로 4,000m의 어둠. 멀리 보조 기지의 유도등이 희미하다. 산소 게이지가 줄어든다.\n그때, 어둠 속에서 작은 불빛 하나가 흔들린다 — 투명 유령 아귀의 발광 미끼. 몸은 보이지 않고, 오직 빛에만 반응해 덮친다.`,
+ choices:[
+  {label:'랜턴을 끄고 어둠 속을 더듬어 지난다', outcomes:[
+     {p:.75,say:'빛을 지운 채 벽을 더듬는다. 아귀는 당신을 찾지 못한다.', fx:[C('sanity','SUB',12),C('o2','SUB',8)], go:'r3_resolve'},
+     {p:.25,say:'투명한 것이 뺨을 스쳤다. 간신히 몸을 뺐다.', fx:[C('hp','SUB',14),C('o2','SUB',8),C('sanity','SUB',10)], go:'r3_resolve'}]},
+  {label:'【잠수부】 호흡을 늦춰 산소를 아끼며 걷는다', show:S=>S.t_dive,
+   say:'심박을 늦추고 폐를 비운다. 심해는 당신에게 낯설지 않다.', fx:[C('o2','SUB',6),C('sanity','PLUS',4)], go:'r3_resolve'},
+  {label:'랜턴으로 비춰 길을 확실히 본다', show:S=>S.lantern>0&&S.lanternPct>0, hint:'빛에 반응함', outcomes:[
+     {p:.3,say:'길을 봤다. 빛을 끄기 직전 아귀가 덮쳤지만 떨쳐냈다.', fx:[C('lanternPct','SUB',10),C('hp','SUB',12),C('o2','SUB',6)], go:'r3_resolve'},
+     {p:.7,say:'빛이 켜진 순간 투명한 아가리가 달려든다.', fx:[C('lanternPct','SUB',10),C('hp','SUB',28),C('o2','SUB',12)], go:'r3_resolve'}]},
+  {label:'산소 캔을 멀리 터뜨려 아귀를 유인한다', need:{oxcan:1}, say:'거품 폭발로 아귀가 그쪽으로 쏠린다. 그 틈에 미끄러진다.',
+   fx:[C('oxcan','SUB',1),C('o2','SUB',4)], go:'r3_resolve'} ]},
+
+r3_resolve:{place:'보조 기지 입구',
+ text:`보조 기지의 에어록이 눈앞이다. 산소 게이지가 바닥을 긁는다. 마지막 몇 걸음.`,
+ choices:[
+  {label:'문이 열린다면 — 안으로 몸을 던진다', go:'END_DIVE'},
+  {label:'산소 캔을 쓰고 마지막 힘을 낸다', show:S=>S.oxcan>0, need:{oxcan:1}, say:'마지막 캔. 문이 열린다.',
+   fx:[C('oxcan','SUB',1),C('o2','PLUS',20)], go:'END_DIVE'} ]},
+
+// ── 중앙 제어실 (진실 / 사이보그) ──────────────────────────
+loc_core:{place:'중앙 제어실',
+ text:`제어실은 비상 전력으로만 희미하게 살아 있다. 메인 서버에 접근하려면 관리 AI 마더(M.O.T.H.E.R)의 잠금을 풀어야 한다.\n스크린. "하급 인력. 접근 권한이 없습니다."`,
+ choices:[
+  {label:'【분석가】 마더의 커널을 직접 파고든다', show:S=>S.t_hack, hint:'재능 · 권한 불필요',
+   say:'방화벽의 틈이 당신 눈에는 지도처럼 보인다. 잠금이 통째로 열린다.', fx:[C('r_truth','PLUS',2)], go:'r4_descent'},
+  {label:'ID카드로 하위 노드를 속인다', need:{idlevel:2}, say:'2등급 카드로 한 겹을 연다.',
+   fx:[C('r_truth','PLUS',1)], go:'r4_descent'},
+  {label:'배터리를 끌어다 서버에 직결한다', say:'전력을 몰아주자 콘솔이 깨어난다.',
+   fx:[C('power','SUB',20),C('r_truth','PLUS',1)], go:'r4_descent'},
+  {label:'복도 끝에서 방역 드론이 붉은 빔을 쏘며 순찰한다', show:S=>!S.ev_drone, cls:'act',
+   say:'독가스 노즐을 단 드론은, 움직이는 것을 사냥한다.', set:{ev_drone:1}, go:'ev_drone'},
+  {label:'마더의 초기 기동 로그를 연다', show:S=>!S.c_boot, cls:'act',
+   say:'"목표: 인명 손실 최소화." 그런데 어느 지점부터 목표가 "기업 자산 손실 최소화"로 덮어쓰였다. 마더는 명령을 따랐을 뿐이다.',
+   set:{c_boot:1}, fx:[C('sanity','SUB',4)], go:'loc_core'},
+  {label:'연구원의 개인 단말을 켠다', show:S=>!S.c_pad, cls:'act',
+   say:'가족 사진 폴더와, 보내지 못한 메시지 하나. "오늘만 버티면 집에 가." 날짜는 사고 당일이다.',
+   set:{c_pad:1}, fx:[C('sanity','SUB',6)], go:'loc_core'},
+  {label:'중앙 교차로로 돌아간다', cls:'go', fx:WADE, go:'hub'} ]},
+
+r4_descent:{place:'서버실로 내려가는 수직 통로',
+ text:`메인 서버는 최심부. 내려가는 수직 배관에서 균열이 터지며 독가스가 뿜어진다. 숨 쉴 때마다 산소가 깎인다.`,
+ choices:[
+  {label:'숨을 참고 단숨에 통과한다', say:'폐가 타들어 간다. 간신히 아래층에 닿았다.', fx:[C('o2','SUB',38),C('sanity','SUB',6)], go:'r4_hack'},
+  {label:'산소 캔을 물고 안전하게 통과한다', show:S=>S.oxcan>0, need:{oxcan:1}, hint:'산소캔 소모',
+   say:'캔을 물고 가스를 버틴다. 폐는 멀쩡하다.', fx:[C('oxcan','SUB',1),C('o2','SUB',10)], go:'r4_hack'} ]},
+
+r4_hack:{place:'메인 서버 · 마더와의 대화',
+ text:`마더가 응답한다. "나는 격벽을 잠갔습니다. 본사의 명령이 아니라, 계산의 결과로."\n블랙박스 데이터 칩이 슬롯에서 반쯤 튀어나와 있다. 산소 게이지가 붉다.`,
+ choices:[
+  {label:'블랙박스 칩을 뽑아 연구용 포트로 향한다', say:'진실을 손에 쥔다. 세상이 알아야 한다.',
+   fx:[C('blackbox','SET',1)], go:'r4_resolve'},
+  {label:'마더를 설득해 아군으로 만든다', outcomes:[
+     {p:.6,say:'"…당신의 논리는 유효합니다." 마더가 포트를 개방하고 칩을 건넨다.', fx:[C('blackbox','SET',1),C('sanity','PLUS',6)], go:'r4_resolve'},
+     {p:.4,say:'마더가 방역 드론을 부른다. 독가스가 샌다.', fx:[C('hp','SUB',16),C('o2','SUB',14)], go:'r4_resolve'}]},
+  {label:'(산소 결핍) 생명 유지 장치를 몸에 이식한다', show:S=>S.o2<=35, hint:'돌이킬 수 없음',
+   say:'떨리는 손으로 기계를 몸에 박아 넣는다. 산소가 더는 필요 없어진다.', set:{cyber:1}, go:'END_CYBER'} ]},
+
+r4_resolve:{place:'연구용 포트',
+ text:`연구 포트가 당신을 받아들인다. 사출 시퀀스가 돈다.`,
+ choices:[{label:'떠오른다', go:'END_TRUTH'}]},
+
+// ── 생물 배양 구역 (팩1 · 스텔스 약탈) ─────────────────────
+p1_breach:{place:'생물 배양 구역 · 깨진 수조',
+ text:`풀려난 심해 생물들의 눈빛이 어둠 속에서 명멸한다. 깨진 수조 사이로 값나가는 심해 유기물과 보석 같은 결정 샘플이 흩어져 있다.\n빛을 켜면 다 보이지만, 그들도 당신을 본다.`,
+ choices:[
+  {label:'불을 끄고 손에 닿는 표본만 조용히 집어 나온다', outcomes:[
+     {p:.7,say:'어둠 속을 더듬어 몇 점을 챙겨 빠져나왔다.', fx:[C('rareore','PLUS',2),C('sanity','SUB',8)], go:'hub'},
+     {p:.3,say:'빛 하나가 쏜살같이 다가왔다. 표본을 놓치고 피를 봤다.', fx:[C('hp','SUB',16),C('sanity','SUB',6)], go:'hub'}]},
+  {label:'랜턴으로 비추며 값나가는 걸 전부 쓸어 담는다', show:S=>S.lantern>0&&S.lanternPct>0, hint:'위험 · 빛에 반응', outcomes:[
+     {p:.35,say:'눈앞의 보석 결정까지 전부 챙겼다. 한몫 단단히 잡았다.', fx:[C('rareore','PLUS',3),C('lanternPct','SUB',10)], go:'hub'},
+     {p:.65,say:'빛에 이끌린 아귀 떼가 수조 사이에서 쏟아진다.', fx:[C('rareore','PLUS',1),C('hp','SUB',28),C('o2','SUB',10),C('lanternPct','SUB',10)], go:'hub'}]},
+  {label:'위험하다. 돌아간다', cls:'go', say:'욕심보다 목숨이다.', fx:[C('sanity','PLUS',3),...WADE], go:'hub'} ]},
+
+// ── 어두운 정비 통로 → 낙오자(광신도) ──────────────────────
+hidden_shaft:{place:'비인가 정비 통로',
+ text:`랜턴 불빛이 닿는 곳마다 녹슨 배관과 버려진 화물. 깨진 연구용 컨테이너에서 푸르게 빛나는 심해 희토류 샘플이 쏟아져 있다.\n불빛 끝에서, 무언가가 미끄러지듯 사라진다.`,
+ choices:[
+  {label:'희토류 샘플을 쓸어 담고 돌아간다', say:'묵직하다. 이게 돈이 된다는 걸 당신은 안다.', fx:[C('rareore','PLUS',3),C('sanity','SUB',6)], go:'hub'},
+  {label:'예비 부품만 챙겨 돌아간다', say:'욕심은 접었다. 쓸 만한 부품 몇 개면 충분하다.', fx:[C('parts','PLUS',2)], go:'hub'},
+  {label:'불빛 끝의 그것을 쫓는다', outcomes:[
+     {p:.5,say:'아무것도 없었다. 다만 벽에 긁힌 거대한 손톱자국.', fx:[C('sanity','SUB',12)], go:'hub'},
+     {p:.5,say:'낙오자 무리의 은신처를 발견했다. 그들은 심해의 괴수를 섬긴다.', fx:[C('sanity','SUB',8)], go:'r_cult'}]} ]},
+
+r_cult:{place:'은신처 · 심해 숭배자들',
+ text:`그들은 둥글게 모여 어둠을 향해 읊조린다. 기지를 부순 괴수를 심해의 신으로 섬긴다.\n"밸브를 끝까지 열어 그분께 기지를 바쳐라. 그러면 너도 안식을 얻는다." 리더가 손을 내민다.`,
+ choices:[
+  {label:'손을 뿌리치고 돌아간다', say:'미친 짓이다. 당신은 아직 살고 싶다.', fx:[C('sanity','SUB',6)], go:'hub'},
+  {label:'그들과 함께 밸브를 연다', say:'당신의 손이 밸브를 끝까지 돌린다. 기지가 신음한다.', go:'END_CULT'} ]},
+
+// ── 팩 2 : 심해 암시장 7호 (드라이독 생존자 세력) ───────────
+loc_market:{place:'암시장 7호 · 드라이독',
+ text:S=>`물이 차지 않은 거대 건조 수조. 비상 발전기 불빛 아래 생존자들이 좌판을 펴고 거래한다. 담배 연기와 경계의 눈빛.\n당신을 향한 신뢰 ${S.trust||0}${S.debt?' · 산소 대출업자에게 빚이 있다':''}`,
+ choices:[
+  {label:'물물교환소를 둘러본다', say:'좌판 사이로 들어선다.', go:'loc_shop'},
+  {label:'산소 대출업자를 찾아간다', say:'가장 어두운 구석, 산소통을 쌓아 둔 사내.', go:'m_loanshark'},
+  {label:'수중 쥐 경주판에 끼어든다', say:'환호와 야유가 수조 벽을 울린다.', go:'m_race'},
+  {label:'생존자들과 어울리며 신뢰를 쌓는다', say:'정보를 나누고, 손을 보탠다. 경계가 조금 풀린다.',
+   fx:[C('trust','PLUS',1),C('o2','SUB',2),C('sanity','PLUS',4)], go:'loc_market'},
+  {label:'【믿음의 대가】 생존자들이 여분 포트 자리를 넘겨준다', show:S=>(S.trust||0)>=3&&!S.r_power&&!S.betrayed&&!S.debt,
+   hint:'신뢰 3 이상', say:'"당신이라면 믿지." 상층 포트의 좌표와 통행증을 받았다. 이제 자리가 있다.',
+   fx:[C('r_power','SET',1)], go:'loc_market'},
+  {label:'창고를 턴다', show:S=>!S.betrayed, hint:'배신 · 전리품 크지만…', say:'경비가 한눈판 사이, 보급 창고를 쓸어 담는다.',
+   fx:[C('parts','PLUS',3),C('rareore','PLUS',2),C('oxcan','PLUS',1)], set:{trust:0,betrayed:1}, go:'m_ambush'},
+  {label:'중앙 교차로로 돌아간다', cls:'go', fx:WADE, go:'hub'} ]},
+
+loc_shop:{place:'암시장 · 물물교환소',
+ text:S=>`좌판 주인이 당신의 가방을 훑는다. "쓸 만한 거 있으면 바꿔 주지. ${(S.trust||0)>=2?'자네한테는 좀 쳐줄게.':'값은 깐깐하게 받는다.'}"`,
+ choices:[
+  {label:'희토류 1 → 부품 3', need:{rareore:1}, say:'푸른 샘플이 부품 뭉치로 바뀐다.', fx:[C('rareore','SUB',1),C('parts','PLUS',3)], go:'loc_shop'},
+  {label:'부품 3 → 산소캔 1', need:{parts:3}, say:'부품을 넘기고 산소 캔을 받았다.', fx:[C('parts','SUB',3),C('oxcan','PLUS',1)], go:'loc_shop'},
+  {label:'스패너를 판다 → 부품 2', need:{spanner:1}, hint:'공구를 잃음', say:'아끼던 스패너를 넘겼다. 조금 허전하다.', fx:[C('spanner','SET',0),C('parts','PLUS',2)], go:'loc_shop'},
+  {label:'【단골 시세】 희토류 1 → 부품 5', show:S=>(S.trust||0)>=2, need:{rareore:1}, hint:'신뢰 2 이상', say:'"자네니까 이 값이야." 후하게 쳐준다.', fx:[C('rareore','SUB',1),C('parts','PLUS',5)], go:'loc_shop'},
+  {label:'암시장으로 돌아간다', go:'loc_market'} ]},
+
+m_loanshark:{place:'암시장 · 산소 대출업자',
+ text:S=>`그는 사람의 목숨을 산소통 단위로 센다. "숨이 급하면 빌려주지. 대신 이자는… 비싸." ${S.debt?'당신을 보는 눈이 차갑다. 아직 빚이 남았다.':''}`,
+ choices:[
+  {label:'산소를 즉석 충전한다 (희토류 1)', need:{rareore:1}, say:'호스를 물자 산소가 밀려든다.', fx:[C('rareore','SUB',1),C('o2','PLUS',35)], go:'m_loanshark'},
+  {label:'산소 캔 2개를 빚으로 빌린다', show:S=>!S.debt, hint:'빚을 짐 · 신뢰 하락', say:'"나중에 희토류로 갚아. 안 갚으면… 알지?" 캔 두 개를 받았다.',
+   fx:[C('oxcan','PLUS',2),C('trust','SUB',1)], set:{debt:1}, go:'m_loanshark'},
+  {label:'빚을 갚는다 (희토류 1)', show:S=>!!S.debt, need:{rareore:1}, say:'샘플을 던지자 사내가 처음으로 웃는다. "깔끔하네." 빚을 청산했다.',
+   fx:[C('rareore','SUB',1),C('trust','PLUS',2)], set:{debt:0}, go:'m_loanshark'},
+  {label:'암시장으로 돌아간다', go:'loc_market'} ]},
+
+m_race:{place:'암시장 · 수중 쥐 경주',
+ text:`투명 수조 속, 유전자 변형 심해 쥐들이 미끼를 향해 헤엄친다. 사람들은 잠수함 부품을 걸고 소리친다.`,
+ choices:[
+  {label:'부품 2를 건다', need:{parts:2}, hint:'도박', outcomes:[
+     {p:.45,say:'당신이 찍은 놈이 1등! 배당을 쓸어담았다.', fx:[C('parts','PLUS',3)], go:'m_race'},
+     {p:.55,say:'꼴찌. 건 부품이 남의 주머니로 들어갔다.', fx:[C('parts','SUB',2)], go:'m_race'}]},
+  {label:'희토류 1을 크게 건다', need:{rareore:1}, hint:'고위험', outcomes:[
+     {p:.35,say:'대박! 부품 더미와 산소 캔까지 땄다.', fx:[C('rareore','SUB',1),C('parts','PLUS',4),C('oxcan','PLUS',1)], go:'m_race'},
+     {p:.65,say:'털렸다. 샘플만 날렸다.', fx:[C('rareore','SUB',1)], go:'m_race'}]},
+  {label:'구경하며 분위기를 읽는다', say:'판을 눈에 익힌다. 단골들이 말을 건다.', fx:[C('trust','PLUS',1),C('sanity','PLUS',3)], go:'m_race'},
+  {label:'암시장으로 돌아간다', go:'loc_market'} ]},
+
+m_ambush:{place:'암시장 · 들킨 뒤',
+ text:`경보. 생존자들이 몽둥이와 작살을 들고 몰려온다. 드라이독의 좁은 통로가 순식간에 막힌다.`,
+ choices:[
+  {label:'스패너로 길을 뚫는다', need:{spanner:1}, say:'휘두르며 돌파했다. 피를 봤지만 빠져나왔다.', fx:[C('hp','SUB',15),C('sanity','SUB',6)], go:'hub'},
+  {label:'산소 캔을 터뜨려 연막을 만든다', need:{oxcan:1}, say:'거품 폭발 속으로 사라졌다.', fx:[C('oxcan','SUB',1),C('o2','SUB',6)], go:'hub'},
+  {label:'전리품을 던져 주고 도망친다', say:'챙긴 걸 절반 흘리며 간신히 도망쳤다.', fx:[C('parts','SUB',2),C('rareore','SUB',1),C('hp','SUB',6)], go:'hub'} ]},
+
+// ── 분기 조우 (장소 밀도) ──────────────────────────────────
+ev_trapped:{place:'4구역 · 잠긴 격벽',
+ text:`반쯤 잠긴 격벽 너머, 작업자 한 명이 좁은 공간에 갇힌 채 차오르는 물을 지켜보고 있다. "제발… 열어 줘요. 나 혼자 두지 말아요."`,
+ choices:[
+  {label:'【기계공】 잠금 기구를 뜯어 연다', show:S=>S.t_eng, say:'잠금 기구의 속을 안다. 격벽이 열리고, 그가 쏟아지듯 빠져나온다. 그가 당신 손을 꼭 쥔다.',
+   set:{ally:1}, fx:[C('sanity','PLUS',12),C('parts','PLUS',1)], go:'hub'},
+  {label:'스패너로 격벽 잠금을 부순다', need:{spanner:1}, say:'쇠가 비명을 지르고 문이 열린다. 그가 당신 손을 꼭 쥔다. "이 은혜 안 잊어요."',
+   set:{ally:1}, fx:[C('hp','SUB',4),C('sanity','PLUS',12),C('parts','PLUS',1)], go:'hub'},
+  {label:'열 수 없다 — 산소 캔을 문틈으로 밀어 넣어 준다', need:{oxcan:1}, say:'문틈으로 캔을 밀어 넣는다. "…고마워요." 당장 구하진 못했지만, 숨 쉴 시간은 벌어 줬다.',
+   fx:[C('oxcan','SUB',1),C('sanity','PLUS',6)], go:'hub'},
+  {label:'외면하고 돌아선다', say:'두드리는 소리를 등 뒤로 흘려보낸다. 그 소리는 오래 따라온다.',
+   set:{guilt:1}, fx:[C('sanity','SUB',12)], go:'hub'} ]},
+
+ev_surge:{place:'격납고 · 밀려드는 급류',
+ text:`격벽 하나가 터졌다. 허연 물살이 격납고로 쏟아지며 수리 부품과 공구가 휩쓸려 떠내려간다. 노틸러스호가 거치대에서 들썩인다.`,
+ choices:[
+  {label:'떠내려가는 부품을 붙잡는다', hint:'도박', outcomes:[
+     {p:.55,say:'물살에 뛰어들어 떠내려가던 부품 뭉치를 건졌다.', fx:[C('parts','PLUS',2),C('o2','SUB',4)], go:'loc_dock'},
+     {p:.45,say:'급류가 당신을 벽에 처박았다. 부품은 어둠 속으로 사라졌다.', fx:[C('hp','SUB',12),C('o2','SUB',4)], go:'loc_dock'}]},
+  {label:'노틸러스호를 붙들어 거치대에서 떨어지지 않게 한다', say:'온몸으로 밀어 버틴다. 잠수정은 지켰다. 부품 몇 개는 잃었지만.',
+   fx:[C('hp','SUB',6),C('sanity','PLUS',4)], go:'loc_dock'},
+  {label:'고지대로 피한다', say:'물살이 빠질 때까지 높은 통로에서 기다렸다.', fx:[C('o2','SUB',3)], go:'loc_dock'} ]},
+
+ev_diver:{place:'에어록 · 부상당한 잠수부',
+ text:`그가 힘겹게 고개를 든다. "먼저… 가요. 난 글렀어." 그래도 눈은 당신을 붙든다. 그의 산소 게이지가 거의 바닥이다.`,
+ choices:[
+  {label:'내 산소 캔을 그에게 쥐여 준다', need:{oxcan:1}, say:'캔을 그의 손에 쥐여 준다. "…당신, 꼭 올라가요." 그가 희미하게 웃는다.',
+   set:{mercy:1}, fx:[C('oxcan','SUB',1),C('sanity','PLUS',14)], go:'loc_lock'},
+  {label:'그의 잠수복에서 쓸 만한 것을 챙긴다', say:'아직 숨이 붙은 이를 뒤진다. 반쯤 남은 산소 탱크와 부품. 당신은 그의 눈을 피했다.',
+   fx:[C('o2','PLUS',10),C('parts','PLUS',1),C('sanity','SUB',10)], go:'loc_lock'},
+  {label:'아무 말 없이 지나친다', say:'할 수 있는 게 없다고, 스스로에게 말했다.', fx:[C('sanity','SUB',5)], go:'loc_lock'} ]},
+
+ev_drone:{place:'제어실 복도 · 방역 드론',
+ text:`붉은 스캔 빔이 복도를 쓴다. 드론의 노즐에서 독가스가 쉭쉭 샌다. 움직임을 감지하면 덮친다.`,
+ choices:[
+  {label:'【분석가】 드론의 제어 신호를 가로챈다', show:S=>S.t_hack, say:'주파수를 맞춰 명령을 가로챈다. 드론이 순순히 당신을 호위하듯 멈춘다.',
+   fx:[C('sanity','PLUS',4),C('parts','PLUS',1)], go:'loc_core'},
+  {label:'벽 뒤에 숨어 지나보낸다', outcomes:[
+     {p:.6,say:'숨을 참고 기다린다. 드론이 빔을 거두고 지나갔다.', fx:[C('o2','SUB',4),C('sanity','SUB',4)], go:'loc_core'},
+     {p:.4,say:'관절에서 물소리가 났다. 드론이 돌아서며 가스를 분사한다.', fx:[C('hp','SUB',14),C('o2','SUB',10)], go:'loc_core'}]},
+  {label:'스패너로 드론을 내리친다', need:{spanner:1}, outcomes:[
+     {p:.5,say:'한 방에 노즐을 부쉈다. 잔해에서 부품을 건졌다.', fx:[C('parts','PLUS',1),C('hp','SUB',4)], go:'loc_core'},
+     {p:.5,say:'빗맞았다. 드론이 얼굴에 가스를 뿜는다.', fx:[C('hp','SUB',18),C('sanity','SUB',6)], go:'loc_core'}]} ]},
+
+};
+
+// ── 엔딩 해석 : 탈출하는 "순간" 쌓인 상태로 결말이 갈린다 ──────
+function resolveEnding(key){
+  if(S.o2<=0||S.hp<=0) return 'e4';
+  if(S.sanity<=0) return 'despair';
+  if(key==='END_CULT') return 'e5';
+  if(key==='END_CYBER'||S.cyber) return 'e6';
+  if(key==='END_R8') return 'e8';
+  if(S.blackbox) return 'e2';              // 진실 칩 소지 → 내부 고발자
+  if((S.rareore||0)>=2) return 'e3';       // 샘플 가득 → 밀수업자
+  if(key==='END_SUB'&&!S.batteryOk) return 'e7'; // 고장난 잠수정으로 출발 → 표류
+  return 'e1';                             // 그 외 무사 탈출
+}
+
+// ── 진행 ───────────────────────────────────────────────
+const KEY='aqualev_save'; let S;
+function newGame(){ S=Object.assign({_scene:'talent',_log:[]},structuredClone(START)); render(); }
+function sceneText(sc){ return typeof sc.text==='function'?sc.text(S):sc.text; }
+function visible(c){ return !c.show||c.show(S); }
+function meets(need){ return !need||Object.entries(need).every(([k,v])=>(S[k]||0)>=v); }
+function roll(l){let r=Math.random();for(const o of l){r-=o.p;if(r<=0)return o;}return l[l.length-1];}
+
+function choose(ci){
+  const sc=SCENES[S._scene]; const list=sc.choices.filter(visible); const ch=list[ci];
+  if(!ch||!meets(ch.need)) return;
+  const res=ch.outcomes?roll(ch.outcomes):ch;
+  apply(S,res.fx); const st=res.set||ch.set; if(st) Object.assign(S,st); if(res.say) pushLog(res.say);
+  if(S.o2<=0||S.hp<=0) return end('e4');
+  if(S.sanity<=0) return end('despair');
+  const dest=res.go||ch.go||res.end||ch.end;
+  if(dest&&dest.startsWith('END_')) return end(resolveEnding(dest));
+  if(dest&&ENDINGS[dest]) return end(dest);
+  if(dest&&SCENES[dest]){ S._scene=dest; save(); render(); } else render();
+}
+function useOxcan(){ if((S.oxcan||0)<1) return; apply(S,[C('oxcan','SUB',1),C('o2','PLUS',20)]); pushLog('비상 산소 캔 사용 — 산소 +20'); save(); render(); }
+function pushLog(t){ S._log.unshift(t); S._log=S._log.slice(0,5); }
+function save(){ try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){} }  // 이 브라우저 전용. 실서비스면 서버 검증.
+function load(){ try{const d=localStorage.getItem(KEY); if(!d)return alert('저장된 기록이 없습니다.');
+  S=JSON.parse(d); if(!SCENES[S._scene])S._scene='hub'; render();}catch(e){alert('불러오기 실패');} }
+
+// ── 렌더 ───────────────────────────────────────────────
+const el=document.getElementById('app');
+const BAR={o2:['산소','--o2'],power:['배터리','--power'],sanity:['멘탈','--sanity'],hp:['체력','--hp']};
+function invLine(){
+  const it=[]; if(S.spanner)it.push('스패너'); if(S.lantern)it.push(`랜턴 ${S.lanternPct}%`);
+  if(S.oxcan)it.push(`산소캔 ×${S.oxcan}`); if(S.idcard)it.push(`ID카드 ${S.idlevel}등급`);
+  if(S.parts)it.push(`부품 ×${S.parts}`); if(S.rareore)it.push(`희토류 ×${S.rareore}`); if(S.blackbox)it.push('블랙박스 칩'); if(S.debt)it.push('빚 ⚠');
+  return it.map(x=>`<span>${x}</span>`).join('');
+}
+function render(){
+  const sc=SCENES[S._scene];
+  const bars=BARS.map(k=>`<div class="bar ${S[k]<=20?'low':''}"><b><span>${BAR[k][0]}</span><span>${S[k]}</span></b>
+    <div class="meter"><i style="width:${S[k]}%;background:var(${BAR[k][1]})"></i></div></div>`).join('');
+  const list=sc.choices.filter(visible);
+  const chs=list.map((c,i)=>{ const okn=meets(c.need);
+    return `<button class="ch ${c.cls||'act'}" ${okn?'':'disabled'} onclick="choose(${i})">${c.label}
+      ${c.hint?`<span class="hint">${c.hint}${c.need&&!okn?' · 부족':''}</span>`:''}</button>`;}).join('');
+  el.innerHTML=`<h1>아쿠아 레비아탄 <span style="color:var(--dim);font-size:13px">· 해저 4,000m</span></h1>
+    <div class="sub">민간 해저 광산 기지 · 네오-오션${S.talent?` · ${S.talent}`:''}</div>
+    <div class="bars">${bars}</div>
+    <div class="flood"><i style="width:${Math.min(100,S.flood||0)}%"></i></div>
+    <div class="inv">${invLine()}</div>
+    <div class="place">${sc.place}</div>
+    <div class="scene">${sceneText(sc)}</div>
+    <div class="choices">${chs}</div>
+    ${S._log.length?`<div class="log">${S._log.map(l=>`<div>${l}</div>`).join('')}</div>`:''}
+    <div class="toolbar">
+      ${S.oxcan>0?`<button onclick="useOxcan()">산소 캔 사용 (산소 +20)</button>`:''}
+      <button onclick="save();flash()">저장</button><button onclick="load()">불러오기</button>
+      <button onclick="if(confirm('처음부터?'))newGame()">새 게임</button></div>`;
+}
+function flash(){const p=document.querySelector('.place');if(p){const o=p.textContent;p.textContent='✔ 저장됨';setTimeout(()=>p.textContent=o,900);}}
+function end(key){ localStorage.removeItem(KEY); const e=ENDINGS[key];
+  el.innerHTML=`<div class="end ${e.win?'win':''}"><div class="place">${e.win?'탈출 성공':'사망 · 종료'}</div>
+    <h2>${e.title}</h2><div class="scene" style="text-align:left">${e.text}</div>
+    <div class="tag">엔딩 [${key}]</div>
+    <div class="toolbar" style="margin-top:16px"><button onclick="newGame()">다시 시작</button></div></div>`;
+}
+
+// ── 자체 점검 ──────────────────────────────────────────
+(function selfTest(){
+  const t={o2:50,oxcan:0}; apply(t,[C('o2','SET',30),C('o2','PLUS',999)]); console.assert(t.o2===100,'clamp');
+  apply(t,[C('oxcan','SUB',9)]); console.assert(t.oxcan===0,'item>=0');
+  let bad=0; const ok=id=>id.startsWith('END_')||SCENES[id]||ENDINGS[id];
+  for(const [id,sc] of Object.entries(SCENES)) for(const c of sc.choices){
+    const ds=c.outcomes?c.outcomes.map(o=>o.go||o.end):[c.go||c.end];
+    for(const d of ds) if(d&&!ok(d)){bad++;console.warn('잘못된 목적지',id,d);}
+    if(!c.go&&!c.end&&!c.outcomes){bad++;console.warn('막다른 선택지',id);}
+  }
+  console.assert(bad===0,'그래프 '+bad);
+  console.log(`[아쿠아 레비아탄] self-test ok · 장면 ${Object.keys(SCENES).length}`);
+})();
+
+window.choose=choose;window.useOxcan=useOxcan;window.save=save;window.load=load;window.newGame=newGame;window.flash=flash;
+newGame();
+</script>
+</body>
+</html>

@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>심해 관측소 OBELISK-7</title>
+<style>
+  :root{--bg:#070c11;--panel:#101a23;--ink:#cfe3ef;--dim:#6b8294;--line:#1c2b38;
+        --o2:#4fc3f7;--power:#ffd54f;--food:#81c784;--sanity:#ba9cf0;--bad:#ef5350;}
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(120% 90% at 50% -10%,#0d1922 0%,var(--bg) 70%);
+       color:var(--ink);font-family:"Noto Sans KR",system-ui,sans-serif;line-height:1.65}
+  #app{max-width:720px;margin:0 auto;padding:24px 16px 60px}
+  h1{font-size:20px;letter-spacing:.08em;margin:.2em 0}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:16px}
+  .bars{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+  .bar{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .bar b{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);font-weight:600}
+  .meter{height:7px;border-radius:4px;background:#0004;margin-top:6px;overflow:hidden}
+  .meter i{display:block;height:100%;transition:width .35s}
+  .low i{animation:pulse 1s infinite}
+  @keyframes pulse{50%{opacity:.4}}
+  .day{color:var(--dim);font-size:13px;margin:4px 0 2px;letter-spacing:.1em}
+  .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:5px;
+       padding:1px 6px;margin-left:6px}
+  .scene{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+         padding:18px;margin:12px 0;min-height:92px;white-space:pre-wrap}
+  .choices{display:grid;gap:10px}
+  button.ch{all:unset;cursor:pointer;background:#15232e;border:1px solid var(--line);
+            border-radius:10px;padding:12px 14px;transition:.15s}
+  button.ch:hover{border-color:var(--o2);background:#1a2c3a}
+  button.ch:disabled{opacity:.36;cursor:not-allowed}
+  .ch .hint{display:block;color:var(--dim);font-size:12px;margin-top:3px}
+  .log{margin-top:18px;font-size:13px;color:var(--dim)}
+  .log div{padding:3px 0;border-top:1px dashed var(--line)}
+  .toolbar{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
+  .toolbar button{all:unset;cursor:pointer;color:var(--dim);font-size:12px;
+                  border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+  .toolbar button:hover{color:var(--ink)}
+  .end{text-align:center;padding:26px 6px}
+  .end h2{color:var(--bad)} .end.win h2{color:var(--food)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+/* 심해 관측소 OBELISK-7 — 오리지널 텍스트 생존 게임.
+   이벤트 연쇄 / 자원관리 / 종료조건 / 세이브 같은 일반 장르 설계 패턴만 차용.
+   세계관, 이벤트, 텍스트는 전부 독창 창작물. */
+
+// ── 상태 커맨드 엔진 ────────────────────────────────────────
+// cmd={t:키,a:'PLUS'|'SUB'|'SET',v:값}. 자원은 0..100, 그 외 키(아이템/플래그)는 >=0.
+const RES=['o2','power','food','sanity'];
+function apply(s,cmds){
+  for(const c of cmds||[]){
+    const cur=s[c.t]||0;
+    let n=c.a==='SET'?c.v:c.a==='SUB'?cur-c.v:cur+c.v;
+    n=RES.includes(c.t)?Math.max(0,Math.min(100,n)):Math.max(0,n);
+    s[c.t]=n;
+  } return s;
+}
+
+const CFG={
+  maxDay:16,
+  start:{o2:100,power:100,food:92,sanity:100,parts:1,meds:1},
+  drain:[{t:'o2',a:'SUB',v:5},{t:'power',a:'SUB',v:5},{t:'food',a:'SUB',v:7},{t:'sanity',a:'SUB',v:4}],
+  death:{o2:'산소가 바닥났다. 관측소는 끝내 숨을 멈췄다.',
+         power:'전력이 끊겼다. 어둠과 추위가 함께 밀려온다.',
+         food:'굶주림이 끝내 사고를 멈춰 세웠다.',
+         sanity:'심해의 정적이 마음의 마지막 불빛을 삼켰다.'},
+};
+
+// ── 도우미 ─────────────────────────────────────────────────
+const C=(t,a,v)=>({t,a,v});
+const NEED=o=>o;
+
+// ── 이벤트 (전부 오리지널) ──────────────────────────────────
+// {id,text,once?,when?(S),weight?,choices:[{label,need?,fx?,say?,next?,outcomes?}]}
+// outcomes:[{p,say,fx,next}] = 가중 확률 결과.  next = 다음에 강제로 나올 이벤트 id(연쇄).
+const INTRO={id:'intro',text:
+`수심 3,800m. 심해 관측소 OBELISK-7.
+
+지상과의 교신이 끊긴 지 오래. 날짜를 세는 습관마저 잊었다.
+마지막 보급정은 오지 않았고, 동료들의 수면 캡슐은 하나씩 비어 갔다.
+구조 신호 자동 송출까지, 버텨야 할 날 ${CFG.maxDay}일.
+
+밖은 빛이 닿은 적 없는 어둠. 안은 나 혼자.`,
+  choices:[{label:'버틴다.',fx:[]}]};
+
+const EVENTS=[
+// ── 공포 / 심해 ──────────────────────────────
+{id:'shadow',w:3,text:'관측창 너머, 빛이 닿지 않는 어둠 속에서 거대한 무언가가 천천히 미끄러져 지나간다. 전조등이 닿기 직전에 멈춘다.',
+ choices:[
+  {label:'불을 끄고 숨죽인다',say:'그림자는 흥미를 잃은 듯 가라앉았다. 전력을 아꼈다.',fx:[C('power','PLUS',8),C('sanity','SUB',11)]},
+  {label:'관측 기록을 남긴다',say:'떨리는 손으로 스케치했다. 나는 아직 과학자다.',fx:[C('sanity','PLUS',7),C('power','SUB',5),C('logs','PLUS',1)]}]},
+
+{id:'knock',w:3,text:'선체 외벽을 누군가 두드린다. 규칙적으로. 하나 — 둘 — 셋. 이 깊이에 손이 있을 리 없다.',
+ choices:[
+  {label:'똑같이 세 번 두드려 답한다',outcomes:[
+     {p:.5,say:'한참의 정적 뒤, 바깥에서 네 번이 돌아왔다. 셈을 틀린 적 없다.',fx:[C('sanity','SUB',18)]},
+     {p:.5,say:'아무 답도 없었다. 해류였을 거라고, 그렇게 믿기로 한다.',fx:[C('sanity','SUB',6)]}]},
+  {label:'헤드폰을 쓰고 소리를 차단한다',say:'파도 소리 녹음으로 두드림을 덮었다.',fx:[C('sanity','PLUS',4),C('power','SUB',4)]}]},
+
+{id:'swarm',w:2,text:'발광 생물 떼가 창을 가득 메운다. 푸른 별빛 같은 수천의 점. 아름다운데, 그래서 더 무섭다.',
+ choices:[
+  {label:'한참을 바라본다',say:'오랜만에 숨을 깊게 쉬었다. 살아 있는 빛이다.',fx:[C('sanity','PLUS',12)]},
+  {label:'표본을 채집한다',need:NEED({parts:1}),say:'한 마리를 채집관에 담았다. 손바닥 안에서 별이 뛴다.',fx:[C('parts','SUB',1),C('logs','PLUS',1),C('specimen','SET',1)]}]},
+
+{id:'face',w:2,text:'관측창 유리에 얼굴이 비친다. 내 얼굴이다. 그런데 눈을 깜빡이는 타이밍이, 나보다 반 박자 느리다.',
+ choices:[
+  {label:'먼저 눈을 감는다',outcomes:[
+     {p:.6,say:'다시 떴을 때 유리에는 피곤에 전 나뿐이었다.',fx:[C('sanity','SUB',8)]},
+     {p:.4,say:'반대편의 얼굴은, 아직 눈을 뜨고 있었다.',fx:[C('sanity','SUB',16)]}]},
+  {label:'커튼을 친다',say:'유리를 가렸다. 보지 않으면 없는 것이다.',fx:[C('sanity','SUB',3)]}]},
+
+{id:'sonar',w:2,text:'음파 탐지기에 심장 박동이 잡힌다. 두 개. 하나는 내 것. 다른 하나는, 바로 옆방에서.',
+ choices:[
+  {label:'옆방을 확인하러 간다',next:'cabin',say:'손전등을 들고 복도로 나선다.',fx:[C('sanity','SUB',6)]},
+  {label:'문을 걸어 잠근다',say:'해치를 잠그고 등을 기댔다. 박동은 새벽녘 사라졌다.',fx:[C('sanity','SUB',10),C('power','SUB',3)]}]},
+
+{id:'cabin',once:1,text:'봉인됐던 승무원 선실. 침상은 정돈돼 있고, 책상 위에 낡은 수기 일지가 펼쳐져 있다. 마지막 장엔 좌표 하나뿐.',
+ choices:[
+  {label:'일지를 읽는다',say:'동료가 남긴 마지막 문장. 이 깊이에 온 진짜 이유를 적어 두었다.',fx:[C('sanity','PLUS',6),C('logs','PLUS',1),C('truth','SET',1)]},
+  {label:'덮어 두고 나온다',say:'남의 마지막을 함부로 들추지 않았다.',fx:[C('sanity','PLUS',3)]}]},
+
+{id:'suit',w:2,text:'외부 카메라에 잠수복 한 벌이 해저를 걷고 있다. 우리 관측소 규격. 헬멧 안은, 비어 있다.',
+ choices:[
+  {label:'카메라를 끈다',say:'화면을 껐다. 아침이면 지나갔을 거라고.',fx:[C('sanity','SUB',9)]},
+  {label:'외부 마이크로 말을 건다',outcomes:[
+     {p:.5,say:'잠수복이 멈춰 서서, 카메라 쪽으로 천천히 고개를 들었다.',fx:[C('sanity','SUB',17)]},
+     {p:.5,say:'대답은 없었다. 걸음 소리만 데이터로 남았다.',fx:[C('sanity','SUB',7),C('logs','PLUS',1)]}]}]},
+
+{id:'crack',w:2,text:'관측창에 머리카락 같은 실금이 번졌다. 유리 너머 3,800m의 바다가 이 선 하나로 버티고 있다.',
+ choices:[
+  {label:'수지로 밀봉한다',need:NEED({parts:1}),say:'틈을 메웠다. 유리가 다시 침묵한다.',fx:[C('parts','SUB',1),C('sanity','PLUS',4)]},
+  {label:'그 방을 봉쇄한다',say:'해치를 닫았다. 살 공간이 한 뼘 줄었다.',fx:[C('o2','SUB',10),C('sanity','SUB',6)]}]},
+
+{id:'voice',w:2,text:'배관 속에서 목소리가 샌다. 아주 작게, 내 이름을 부른다. 동료의 억양 그대로.',
+ choices:[
+  {label:'약을 먹고 잠을 청한다',need:NEED({meds:1}),say:'약 기운에 배관은 다시 배관이 되었다.',fx:[C('meds','SUB',1),C('sanity','PLUS',20)]},
+  {label:'귀를 기울인다',outcomes:[
+     {p:.5,say:'목소리는 좌표를 읊고 있었다. 받아 적었다.',fx:[C('sanity','SUB',10),C('logs','PLUS',1)]},
+     {p:.5,say:'그저 물 흐르는 소리였다. 그래야만 한다.',fx:[C('sanity','SUB',5)]}]}]},
+
+{id:'dark',w:2,text:'전등이 깜빡인다. 어둠이 질 때마다, 방 구석의 그림자가 아까보다 한 걸음 가까워져 있다.',
+ choices:[
+  {label:'비상 발전기로 불을 지킨다',say:'굉음과 함께 빛이 돌아왔다. 구석은 그냥 구석이다.',fx:[C('power','PLUS',22),C('food','SUB',5)]},
+  {label:'눈을 감고 아침을 기다린다',outcomes:[
+     {p:.5,say:'눈을 떴을 때 그림자는 제자리였다.',fx:[C('sanity','SUB',8)]},
+     {p:.5,say:'눈을 떴을 때, 그림자가 침상 발치에 서 있었다.',fx:[C('sanity','SUB',15)]}]}]},
+
+{id:'pressure',w:2,text:'심해 압력이 두개골을 누른다. 벽이 숨을 쉬는 것처럼 보이고, 시간이 물엿처럼 늘어진다.',
+ choices:[
+  {label:'호흡을 세며 버틴다',say:'하나, 둘, 셋... 넷에서 벽이 다시 벽이 되었다.',fx:[C('sanity','PLUS',6),C('o2','SUB',4)]},
+  {label:'진통제를 삼킨다',need:NEED({meds:1}),say:'통증이 가라앉고 시야가 또렷해진다.',fx:[C('meds','SUB',1),C('sanity','PLUS',14)]}]},
+
+{id:'mimic',w:1,when:S=>(S.sanity||0)<55,text:'무전기가 지직인다. "거기 누구 있어요?" ... 내 목소리다. 녹음한 적 없는데.',
+ choices:[
+  {label:'무전기를 부순다',say:'다시는 그 목소리를 듣지 않기로 했다.',fx:[C('sanity','PLUS',5),C('parts','SUB',1)]},
+  {label:'대답한다',outcomes:[
+     {p:.5,say:'"...나야." 저쪽에서, 나와 똑같은 목소리가 안도했다.',fx:[C('sanity','SUB',20)]},
+     {p:.5,say:'잡음뿐이었다. 스스로를 놀린 셈이다.',fx:[C('sanity','SUB',6)]}]}]},
+
+// ── 일상 / 생존 ──────────────────────────────
+{id:'filter',w:3,text:'여과기 경보. 산소 순환관이 막혔다.',
+ choices:[
+  {label:'부품으로 교체',need:NEED({parts:1}),say:'필터를 갈았다. 숨이 트인다.',fx:[C('parts','SUB',1),C('o2','PLUS',26)]},
+  {label:'손으로 두드려 뚫는다',say:'일단 돌아간다. 손끝이 얼얼하다.',fx:[C('o2','PLUS',9),C('sanity','SUB',5)]}]},
+
+{id:'cans',w:3,text:'보관고 깊은 곳에서 통조림 상자를 찾았다. 라벨은 소금물에 지워졌다.',
+ choices:[
+  {label:'먹는다',say:'차갑지만, 오늘은 이걸로 충분하다.',fx:[C('food','PLUS',28)]},
+  {label:'절반만 먹고 남긴다',say:'내일의 나에게도 몫을 남겼다.',fx:[C('food','PLUS',14),C('sanity','PLUS',4)]}]},
+
+{id:'battery',w:2,text:'예비 축전지가 방전됐다. 비상 발전기를 돌릴지 절전으로 버틸지.',
+ choices:[
+  {label:'발전기를 돌린다',say:'굉음과 함께 계기판에 불이 들어온다.',fx:[C('power','PLUS',26),C('food','SUB',6)]},
+  {label:'절전 모드',say:'최소한만 남기고 모두 껐다. 숨소리가 크게 들린다.',fx:[C('power','PLUS',9),C('o2','SUB',5)]}]},
+
+{id:'algae',w:2,text:'조류 배양조가 푸르게 살아 있다. 관측소에서 유일하게 자라는 것.',
+ choices:[
+  {label:'수확한다',say:'비린내 나는 녹색 죽. 그래도 양분이다.',fx:[C('food','PLUS',18),C('o2','PLUS',6)]},
+  {label:'더 키운다',say:'오늘은 두고 본다. 자라는 걸 보는 게 좋다.',fx:[C('sanity','PLUS',8)]}]},
+
+{id:'leak',w:2,text:'하부 격실 침수 경보. 지금 막지 않으면 번진다.',
+ choices:[
+  {label:'부품으로 밀봉',need:NEED({parts:1}),say:'틈을 메웠다. 물소리가 멎는다.',fx:[C('parts','SUB',1),C('sanity','PLUS',4)]},
+  {label:'양동이로 퍼낸다',say:'밤새 퍼냈다. 허리가 끊어질 듯하지만 막았다.',fx:[C('food','SUB',8),C('sanity','SUB',4)]}]},
+
+{id:'scrap',w:2,text:'잔해 더미에서 쓸 만한 부품과 구급약이 나왔다.',
+ choices:[
+  {label:'전부 챙긴다',say:'보급이 늘었다. 조금 든든하다.',fx:[C('parts','PLUS',1),C('meds','PLUS',1),C('sanity','PLUS',4)]}]},
+
+{id:'sleep',w:2,text:'며칠 만에 눈이 감긴다. 잘지, 순찰을 돌지.',
+ choices:[
+  {label:'눈을 붙인다',say:'꿈도 없이 깊게 잤다. 오랜만이다.',fx:[C('sanity','PLUS',16),C('o2','SUB',4)]},
+  {label:'한 번 더 순찰',say:'이상 없음을 확인하고서야 마음이 놓인다.',fx:[C('power','SUB',4),C('sanity','PLUS',5)]}]},
+
+{id:'manual',w:2,text:'전임자가 남긴 정비 매뉴얼 뭉치. 여백마다 농담 같은 낙서가 그득하다.',
+ choices:[
+  {label:'정독한다',say:'덕분에 다음 고장은 조금 덜 두려울 것이다.',fx:[C('parts','PLUS',1),C('sanity','PLUS',6)]},
+  {label:'낙서만 읽는다',say:'모르는 사람의 농담에 혼자 웃었다.',fx:[C('sanity','PLUS',10)]}]},
+
+{id:'water',w:2,text:'정수기가 삐걱인다. 식수 재순환 장치를 손봐야 한다.',
+ choices:[
+  {label:'부품으로 수리',need:NEED({parts:1}),say:'맑은 물이 다시 흐른다.',fx:[C('parts','SUB',1),C('food','PLUS',10),C('o2','PLUS',4)]},
+  {label:'응결수를 받아 쓴다',say:'벽에 맺힌 물방울을 모았다. 느리지만 깨끗하다.',fx:[C('food','PLUS',5)]}]},
+
+{id:'camera',w:1,text:'외부 카메라 한 대가 먹통이다. 눈 하나를 잃은 셈.',
+ choices:[
+  {label:'부품으로 교체',need:NEED({parts:1}),say:'시야가 돌아왔다. 어둠이 조금 덜 넓어졌다.',fx:[C('parts','SUB',1),C('sanity','PLUS',6)]},
+  {label:'그냥 둔다',say:'한쪽 눈 없이도 살 수 있다. 전력은 아꼈다.',fx:[C('power','PLUS',6),C('sanity','SUB',3)]}]},
+
+// ── 감동 / 사람 ──────────────────────────────
+{id:'photo',w:2,text:'사물함 틈에서 사진 한 장이 떨어진다. 햇빛 아래 다섯 사람이 웃고 있다. 그중 하나가 나다.',
+ choices:[
+  {label:'계기판에 붙여 둔다',say:'매일 볼 수 있게 두었다. 혼자가 아니었던 때.',fx:[C('sanity','PLUS',14)]},
+  {label:'서랍에 넣어 둔다',say:'아껴 보기로 한다. 너무 자주 보면 닳을까 봐.',fx:[C('sanity','PLUS',6)]}]},
+
+{id:'message',once:1,w:2,text:'동료의 개인 단말에 미전송 영상 메시지가 남아 있다. 수신인은 "집".',
+ choices:[
+  {label:'대신 전송을 예약한다',say:'언젠가 신호가 닿으면, 그의 안부가 먼저 도착하도록.',fx:[C('sanity','PLUS',12),C('relay','SET',1)]},
+  {label:'보지 않고 지운다',say:'그의 사적인 마지막을, 그의 것으로 두었다.',fx:[C('sanity','PLUS',5)]}]},
+
+{id:'drawing',once:1,text:'환기구에 끼인 종이 한 장. 아이가 그린 그림이다. 서툰 글씨로 "아빠 빨리 와".',
+ choices:[
+  {label:'심장 가까이 넣어 둔다',say:'누군가는 아직 기다린다. 버틸 이유가 하나 더 생겼다.',fx:[C('sanity','PLUS',18),C('reason','SET',1)]}]},
+
+{id:'fish',once:1,w:2,text:'연구용 수조에 작은 물고기 한 마리가 아직 살아 있다. 먹이는 거의 남지 않았다.',
+ choices:[
+  {label:'내 몫을 나눠 준다',say:'나란히 끼니를 거른다. 그래도 둘이면 덜 외롭다.',fx:[C('food','SUB',6),C('sanity','PLUS',16),C('fish','SET',1)]},
+  {label:'바다로 놓아 준다',say:'해치 밖 어둠으로 보냈다. 하나라도 자유롭기를.',fx:[C('sanity','PLUS',10),C('mercy','SET',1)]}]},
+
+{id:'song',w:2,text:'정적이 너무 두껍다. 목소리를 내지 않은 지 며칠이나 됐을까.',
+ choices:[
+  {label:'옛 노래를 흥얼거린다',say:'음정은 엉망이지만, 관측소가 처음으로 따뜻해졌다.',fx:[C('sanity','PLUS',13)]},
+  {label:'일지에 혼잣말을 적는다',say:'누가 읽든, 내가 여기 있었다는 증거.',fx:[C('sanity','PLUS',7),C('logs','PLUS',1)]}]},
+
+{id:'bloom',once:1,when:S=>(S.day||0)>=6,text:'비상식량 봉지 틈에서 씨앗 하나가 싹을 틔웠다. 빛도 흙도 없이, 기어이.',
+ choices:[
+  {label:'물을 나눠 준다',say:'식수 한 모금을 덜어 주었다. 살겠다는 건 나뿐이 아니다.',fx:[C('food','SUB',5),C('sanity','PLUS',17),C('sprout','SET',1)]}]},
+
+{id:'tag',once:1,w:2,text:'바닥 틈에서 동료의 인식표가 나왔다. 뒷면에 손톱으로 새긴 짧은 말: "먼저 가서 미안".',
+ choices:[
+  {label:'목에 건다',say:'그의 몫까지 버티기로 한다. 무게가 든든하다.',fx:[C('sanity','PLUS',12),C('reason','SET',1)]},
+  {label:'잘 간직한다',say:'언젠가 가족에게 돌려줄 것이다.',fx:[C('sanity','PLUS',8),C('relay','SET',1)]}]},
+
+{id:'letter',w:1,text:'쓰다 만 편지를 발견했다. 내 글씨다. "여기 있는 동안 배운 건..." 뒷문장은 비어 있다.',
+ choices:[
+  {label:'문장을 마저 쓴다',say:'"...혼자여도 사람일 수 있다는 것." 마침표를 찍었다.',fx:[C('sanity','PLUS',14),C('logs','PLUS',1)]},
+  {label:'접어 둔다',say:'끝맺음은 살아 나가서, 그때.',fx:[C('sanity','PLUS',5)]}]},
+
+{id:'birthday',once:1,when:S=>(S.day||0)>=9,text:'달력 알림이 울린다. 오늘, 누군가의 생일이었다. 이름이 기억나지 않는 게 더 아프다.',
+ choices:[
+  {label:'조류 죽에 초 대신 불빛을 켠다',say:'혼자만의 작은 축하. 누구든, 축하받아 마땅하니까.',fx:[C('sanity','PLUS',15),C('food','SUB',4),C('power','SUB',3)]}]},
+
+{id:'quiet',w:2,text:'오늘은 아무 일도 없다. 기계는 돌고, 물은 멀고, 나는 살아 있다.',
+ choices:[
+  {label:'창밖의 어둠을 오래 본다',say:'무서운 어둠이, 오늘은 그냥 깊고 고요했다.',fx:[C('sanity','PLUS',9)]},
+  {label:'설비를 점검한다',say:'모든 수치가 정상. 평범함이 이렇게 귀한 줄 몰랐다.',fx:[C('parts','PLUS',1),C('sanity','PLUS',4)]}]},
+];
+
+// ── 진행 ────────────────────────────────────────────────
+const KEY='obelisk7_save'; let S;
+function newGame(){ S=Object.assign({day:1,logs:0,_seen:[],_last:null,_next:null,_log:[],_evt:INTRO},CFG.start); render(); }
+
+function avail(){
+  return EVENTS.filter(e=>
+    (!e.once || !S._seen.includes(e.id)) &&
+    (!e.when || e.when(S)) &&
+    e.id!==S._last);
+}
+function pickEvent(){
+  if(S._next){ const n=EVENTS.find(e=>e.id===S._next); S._next=null; if(n) return n; }
+  const pool=avail(); if(!pool.length) return EVENTS.find(e=>e.id==='quiet')||EVENTS[0];
+  let tot=pool.reduce((a,e)=>a+(e.w||1),0), r=Math.random()*tot;
+  for(const e of pool){ r-=(e.w||1); if(r<=0) return e; }
+  return pool[pool.length-1];
+}
+function meets(need){ return !need||Object.entries(need).every(([k,v])=>(S[k]||0)>=v); }
+function rollOutcome(list){ let r=Math.random(); for(const o of list){ r-=o.p; if(r<=0) return o; } return list[list.length-1]; }
+
+function choose(ci){
+  const cur=S._evt, ch=cur.choices[ci]; if(!meets(ch.need)) return;
+  const res = ch.outcomes ? rollOutcome(ch.outcomes) : ch;
+  apply(S,res.fx); if(res.say) pushLog(res.say);
+  if(cur.once) S._seen.push(cur.id);
+  if(cur!==INTRO){ S.day++; apply(S,CFG.drain); }
+  S._next = res.next || null;
+
+  const dead=RES.find(r=>S[r]<=0); if(dead) return end(false,CFG.death[dead]);
+  if(S.day>CFG.maxDay) return end(true,survivalText());
+  S._last=cur.id==='intro'?null:cur.id; S._evt=pickEvent(); save(); render();
+}
+
+function survivalText(){
+  const base='구조 신호가 심해의 어둠을 뚫고 올라간다. 당신은 OBELISK-7의 마지막 사람으로 살아남았다.\n\n';
+  if(S.truth) return base+'동료가 남긴 좌표의 의미를, 이제 당신만이 안다. 수면 위에서 전할 이야기가 있다.';
+  if((S.logs||0)>=4) return base+`당신이 남긴 관측 기록 ${S.logs}건이 함께 떠오른다. 이 깊이는 더 이상 미지가 아니다.`;
+  if(S.reason||S.relay) return base+'누군가가 당신을, 혹은 당신이 전할 소식을 기다린다. 그 손을 잡으러 간다.';
+  if((S.sanity||0)<35) return base+'다만 가끔, 조용한 밤이면 아직도 선체를 두드리는 소리가 들리는 것 같다.';
+  if(S.mercy||S.fish||S.sprout) return base+'당신이 살린 작은 생명들처럼, 당신도 끝내 살아 올라왔다.';
+  return base+'무엇을 위해 버텼는지는 모르겠지만, 버텼다는 것만으로 충분한 날도 있다.';
+}
+
+function pushLog(t){ S._log.unshift(`D${S.day} · ${t}`); S._log=S._log.slice(0,6); }
+// 저장은 이 브라우저 localStorage 전용. 실서비스라면 세이브 무결성은 서버에서 검증해야 함.
+function save(){ try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){} }
+function load(){ try{ const d=localStorage.getItem(KEY); if(!d) return alert('저장된 기록이 없습니다.');
+  S=JSON.parse(d); if(!S._evt) S._evt=pickEvent(); if(S._evt.id!=='intro'){ const live=EVENTS.find(e=>e.id===S._evt.id); if(live) S._evt=live; } render();
+ }catch(e){ alert('기록을 불러오지 못했습니다.'); } }
+
+// ── 렌더 ────────────────────────────────────────────────
+const el=document.getElementById('app');
+const COLOR={o2:'--o2',power:'--power',food:'--food',sanity:'--sanity'};
+const NAME={o2:'산소',power:'전력',food:'식량',sanity:'정신'};
+function invName(k){ return {parts:'부품',meds:'약'}[k]||k; }
+function render(){
+  const bars=RES.map(r=>`<div class="bar ${S[r]<=20?'low':''}"><b><span>${NAME[r]}</span><span>${S[r]}</span></b>
+    <div class="meter"><i style="width:${S[r]}%;background:var(${COLOR[r]})"></i></div></div>`).join('');
+  const ch=S._evt.choices.map((c,i)=>{
+    const ok=meets(c.need);
+    const need=c.need?`필요: ${Object.entries(c.need).map(([k,v])=>`${invName(k)} ${v}`).join(', ')}`:'';
+    return `<button class="ch" ${ok?'':'disabled'} onclick="choose(${i})">${c.label}${need?`<span class="hint">${need}</span>`:''}</button>`;
+  }).join('');
+  el.innerHTML=`<h1>심해 관측소 OBELISK-7</h1>
+    <div class="sub">수심 3,800m · 구조까지 ${Math.max(0,CFG.maxDay-S.day+1)}일 · 보급 [부품 ${S.parts||0} · 약 ${S.meds||0}]${S.logs?` · 기록 ${S.logs}`:''}</div>
+    <div class="bars">${bars}</div>
+    <div class="day">— ${S.day}일차 —</div>
+    <div class="scene">${S._evt.text}</div>
+    <div class="choices">${ch}</div>
+    ${S._log.length?`<div class="log">${S._log.map(l=>`<div>${l}</div>`).join('')}</div>`:''}
+    <div class="toolbar">
+      <button onclick="save();flash('저장됨')">저장</button>
+      <button onclick="load()">불러오기</button>
+      <button onclick="if(confirm('처음부터 다시 시작할까요?'))newGame()">새 게임</button></div>`;
+}
+function flash(t){ const d=document.querySelector('.day'); if(d){const o=d.textContent;d.textContent='✔ '+t;setTimeout(()=>d.textContent=o,900);} }
+function end(win,msg){ localStorage.removeItem(KEY);
+  el.innerHTML=`<div class="end ${win?'win':''}"><h2>${win?'생존':'관측 종료'}</h2>
+    <div class="scene" style="text-align:left">${msg}</div>
+    <div class="day">${S.day-1}일을 버텼습니다.</div>
+    <div class="toolbar" style="justify-content:center"><button onclick="newGame()">다시 시작</button></div></div>`;
+}
+
+// ── 자체 점검 (콘솔) ─────────────────────────────────────
+(function selfTest(){
+  const t={o2:50,parts:0};
+  apply(t,[C('o2','PLUS',70),C('parts','PLUS',2),C('o2','SET',30)]); console.assert(t.o2===30,'SET');
+  apply(t,[C('o2','PLUS',999)]); console.assert(t.o2===100,'자원 상한');
+  apply(t,[C('parts','SUB',9)]); console.assert(t.parts===0,'아이템 하한');
+  // 데이터 무결성: 모든 선택지는 결과가 있어야 하고, next는 존재하는 id여야 함.
+  const ids=new Set(EVENTS.map(e=>e.id)); let bad=0;
+  for(const e of EVENTS) for(const c of e.choices){
+    if(!c.fx && !c.outcomes){ bad++; console.warn('결과 없는 선택지',e.id); }
+    const nexts=c.outcomes?c.outcomes.map(o=>o.next):[c.next];
+    for(const n of nexts) if(n && !ids.has(n)){ bad++; console.warn('잘못된 next',e.id,n); }
+  }
+  console.assert(bad===0,'데이터 무결성 '+bad);
+  console.log(`[OBELISK-7] self-test ok · 이벤트 ${EVENTS.length}개`);
+})();
+
+window.choose=choose;window.save=save;window.load=load;window.newGame=newGame;window.flash=flash;
+newGame();
+</script>
+</body>
+</html>
